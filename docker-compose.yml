@@ -1,0 +1,162 @@
+version: "3.8"
+
+networks:
+  dinereserve-network:
+    driver: bridge
+
+volumes:
+  postgres_data:
+
+services:
+
+  postgres:
+    image: postgres:15-alpine
+    container_name: dinereserve-postgres
+    environment:
+      POSTGRES_DB: dinereserve
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: 1979
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - dinereserve-network
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.4.0
+    container_name: dinereserve-zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+    networks:
+      - dinereserve-network
+
+  kafka:
+    image: confluentinc/cp-kafka:7.4.0
+    container_name: dinereserve-kafka
+    depends_on:
+      - zookeeper
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092,PLAINTEXT_INTERNAL://dinereserve-kafka:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_INTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT_INTERNAL
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+    networks:
+      - dinereserve-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: dinereserve-redis
+    ports:
+      - "6379:6379"
+    networks:
+      - dinereserve-network
+
+  eureka-server:
+    build: ../dinereserve-discovery-server
+    container_name: dinereserve-discovery-server
+    ports:
+      - "8761:8761"
+    networks:
+      - dinereserve-network
+
+  auth-service:
+    build: ../dinereserve-auth-service
+    container_name: dinereserve-auth-service
+    depends_on:
+      - postgres
+      - eureka-server
+    ports:
+      - "8081:8081"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://dinereserve-postgres:5432/dinereserve
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://dinereserve-discovery-server:8761/eureka/
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: dinereserve-kafka:29092
+    networks:
+      - dinereserve-network
+
+  user-service:
+    build: ../dinereserve-user-service
+    container_name: dinereserve-user-service
+    depends_on:
+      - postgres
+      - eureka-server
+    ports:
+      - "8082:8082"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://dinereserve-postgres:5432/dinereserveUser
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://dinereserve-discovery-server:8761/eureka/
+    networks:
+      - dinereserve-network
+
+  restaurant-service:
+    build: ../dinereserve-restaurant-service
+    container_name: dinereserve-restaurant-service
+    depends_on:
+      - postgres
+      - kafka
+      - redis
+      - eureka-server
+    ports:
+      - "8083:8083"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://dinereserve-postgres:5432/dinereserveRestaurant
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: dinereserve-kafka:29092
+      SPRING_REDIS_HOST: dinereserve-redis
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://dinereserve-discovery-server:8761/eureka/
+    networks:
+      - dinereserve-network
+
+  notification-service:
+    build: ../dinereserve-notification-service
+    container_name: dinereserve-notification-service
+    depends_on:
+      - postgres
+      - kafka
+      - eureka-server
+    ports:
+      - "8084:8084"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://dinereserve-postgres:5432/dinereserveNotification
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: dinereserve-kafka:29092
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://dinereserve-discovery-server:8761/eureka/
+      MAIL_PASSWORD: ${NOTIFICATION_MAIL_PASSWORD}
+    networks:
+      - dinereserve-network
+
+  review-service:
+    build: ../dinereserve-review-service
+    container_name: dinereserve-review-service
+    depends_on:
+      - postgres
+      - eureka-server
+      - kafka  # <-- BURA ƏLAVƏ OLUNDU
+    ports:
+      - "8085:8085"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://dinereserve-postgres:5432/dinereserveReview
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://dinereserve-discovery-server:8761/eureka/
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: dinereserve-kafka:29092 # <-- BURA ƏLAVƏ OLUNDU
+    networks:
+      - dinereserve-network
+
+  payment-service:
+    build: ../dinereserve-payment-service
+    container_name: dinereserve-payment-service
+    depends_on:
+      - postgres
+      - kafka
+      - eureka-server
+    ports:
+      - "8086:8086"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://dinereserve-postgres:5432/dinereservePayment
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: dinereserve-kafka:29092
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://dinereserve-discovery-server:8761/eureka/
+    networks:
+      - dinereserve-network
